@@ -10,7 +10,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-express';
-import { AchatsService } from './achats.service';
+import { AchatsService, PREUVE_MAX_BYTES } from './achats.service';
 import { InitierAchatDto } from './dto/initier-achat.dto';
 import { InitierAchatExterneDto } from './dto/initier-achat-externe.dto';
 import { SoumettrePreuveDto } from './dto/soumettre-preuve.dto';
@@ -68,7 +68,12 @@ export class AchatsController {
 
   @UseGuards(JwtAuthGuard)
   @Post(':id/soumettre-preuve')
-  @UseInterceptors(FilesInterceptor('preuves', 2))
+  // Limite appliquée PENDANT la réception : un fichier énorme est coupé avant d’être chargé en mémoire.
+  @UseInterceptors(
+    FilesInterceptor('preuves', 2, {
+      limits: { fileSize: PREUVE_MAX_BYTES, files: 2, fields: 20 },
+    }),
+  )
   soumettrePreuve(
     @CurrentUser() user: { sub: string },
     @Param('id', ParseUUIDPipe) id: string,

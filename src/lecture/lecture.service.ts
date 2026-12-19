@@ -59,24 +59,26 @@ export class LectureService {
     };
   }
 
-  /** Résout le token et renvoie l’URL Cloudinary signée pour lecture en ligne. */
+  /**
+   * Résout le token de lecture et renvoie les métadonnées du livre.
+   * L’URL Cloudinary signée n’est JAMAIS renvoyée au client : elle n’expire pas
+   * et permettrait de télécharger le PDF sans compte. Le contenu passe
+   * uniquement par GET /lecture/fichier/:token (JWT + lien temporaire).
+   */
   async accesLecture(token: string, utilisateurId?: string) {
     const lien = await this.validerLien(token, utilisateurId);
 
-    const publicId = lien.livre.fichierPublicId;
-    if (!publicId) {
+    if (!lien.livre.fichierPublicId) {
       throw new NotFoundException(
         'Fichier non configuré pour la lecture sécurisée',
       );
     }
 
-    const lectureUrl = this.cloudinary.urlLectureSignee(publicId);
-
     return {
       livreId: lien.livreId,
       titre: lien.livre.titre,
       format: lien.livre.format,
-      lectureUrl,
+      fichierUrl: `/api/lecture/fichier/${token}`,
       expiresAt: lien.expiresAt,
     };
   }

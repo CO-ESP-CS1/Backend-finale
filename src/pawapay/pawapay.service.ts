@@ -2,12 +2,15 @@ import {
   BadRequestException,
   Injectable,
   Logger,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import axios, { AxiosInstance } from 'axios';
+import axios, { AxiosError, AxiosInstance } from 'axios';
 import {
+  PawapayCheckStatusResponse,
   PawapayDepositCallback,
   PawapayDepositInitResponse,
+  PawapayDepositStatut,
 } from './pawapay.types';
 
 @Injectable()
@@ -28,6 +31,23 @@ export class PawapayService {
       baseURL,
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       timeout: 30000,
+    });
+
+    // Une erreur Axios brute contient la config de la requête, donc l'en-tête
+    // Authorization (clé API Pawapay) : on ne la laisse JAMAIS remonter dans les logs.
+    this.client.interceptors.response.use(undefined, (err: unknown) => {
+      const e = err as AxiosError<{
+        failureReason?: { failureCode?: string; failureMessage?: string };
+      }>;
+      const code = e.response?.data?.failureReason?.failureCode ?? e.code;
+      this.logger.error(
+        `Pawapay ${e.config?.method?.toUpperCase() ?? ''} ${e.config?.url ?? ''} → HTTP ${e.response?.status ?? '-'} (${code ?? 'erreur réseau'})`,
+      );
+      return Promise.reject(
+        new ServiceUnavailableException(
+          'Service de paiement Mobile Money momentanément indisponible. Réessayez plus tard.',
+        ),
+      );
     });
   }
 
@@ -87,13 +107,31 @@ export class PawapayService {
     return data;
   }
 
-  /** @see https://docs.pawapay.io/v2/api-reference/deposits/check-deposit-status */
-  async verifierStatut(depositId: string) {
+  /**
+   * Statut réel d'un dépôt, lu directement chez Pawapay (source de vérité).
+   * Réponse v2 : `{ status: "FOUND" | "NOT_FOUND", data: { status: "COMPLETED", amount, currency, ... } }`.
+   * @see https://docs.pawapay.io/v2/api-reference/deposits/check-deposit-status
+   */
+  async verifierStatut(depositId: string): Promise<PawapayDepositStatut> {
     if (this.isSimulate()) {
-      return { depositId, status: 'COMPLETED' as const };
+      return { depositId, status: 'COMPLETED' };
     }
-    const { data } = await this.client.get(`/v2/deposits/${depositId}`);
-    return data;
+    this.ensureToken();
+    const { data: reponse } = await this.client.get<PawapayCheckStatusResponse>(
+      `/v2/deposits/${encodeURIComponent(depositId)}`,
+    );
+    if (reponse?.status !== 'FOUND' || !reponse.data) {
+      return { depositId, status: 'NOT_FOUND' };
+    }
+    const depot = reponse.data;
+    return {
+      depositId: depot.depositId ?? depositId,
+      status: depot.status,
+      amount: depot.amount,
+      currency: depot.currency,
+      providerTransactionId: depot.providerTransactionId,
+      failureReason: depot.failureReason,
+    };
   }
 
   /** Simule le callback Pawapay (sandbox ou mode simulate). */

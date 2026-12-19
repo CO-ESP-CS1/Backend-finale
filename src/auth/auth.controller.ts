@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, Patch, Post, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { InscriptionDto } from './dto/inscription.dto';
 import { ConnexionDto } from './dto/connexion.dto';
@@ -12,11 +13,15 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 export class AuthController {
   constructor(private auth: AuthService) {}
 
+  // Anti-spam de comptes : 10 inscriptions / 10 min par IP
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
   @Post('inscription')
   inscription(@Body() dto: InscriptionDto) {
     return this.auth.inscription(dto);
   }
 
+  // Anti force brute (en plus du blocage par compte) : 20 essais / min par IP
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Post('connexion')
   connexion(@Body() dto: ConnexionDto) {
     return this.auth.connexion(dto);
@@ -38,6 +43,7 @@ export class AuthController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
   @Patch('mot-de-passe')
   changerMotDePasse(
     @CurrentUser() user: { sub: string },

@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './auth/auth.module';
 import { LivresModule } from './livres/livres.module';
@@ -14,6 +16,7 @@ import { AppBootstrapService } from './app-bootstrap.service';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
     PrismaModule,
     AuthModule,
     LivresModule,
@@ -24,6 +27,10 @@ import { AppBootstrapService } from './app-bootstrap.service';
     AdminModule,
     NotificationsModule,
   ],
-  providers: [AppBootstrapService],
+  providers: [
+    AppBootstrapService,
+    // Limitation de débit globale par IP (surcharge possible par route avec @Throttle).
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+  ],
 })
 export class AppModule {}

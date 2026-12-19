@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -10,6 +11,7 @@ import {
   AchatStatut,
   LivreStatut,
   NotificationType,
+  Prisma,
   Role,
   TypePaiement,
 } from '@prisma/client';
@@ -17,7 +19,10 @@ import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../prisma/prisma.service';
 import { actif } from '../common/soft-delete';
 import { PawapayService } from '../pawapay/pawapay.service';
-import { PawapayDepositCallback } from '../pawapay/pawapay.types';
+import {
+  PawapayDepositCallback,
+  PawapayDepositStatut,
+} from '../pawapay/pawapay.types';
 import { InitierAchatDto } from './dto/initier-achat.dto';
 import { InitierAchatExterneDto } from './dto/initier-achat-externe.dto';
 import { SoumettrePreuveDto } from './dto/soumettre-preuve.dto';
@@ -35,7 +40,11 @@ import { INDICATIFS_PAYS } from '../common/constants/indicatifs-pays.constants';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
-const PREUVE_MAX_BYTES = 8 * 1024 * 1024;
+export const PREUVE_MAX_BYTES = 8 * 1024 * 1024;
+/** Au-delà, un paiement Mobile Money toujours « en attente » est considéré abandonné. */
+const MOBILE_MONEY_EXPIRATION_MS = 30 * 60 * 1000;
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PREUVE_MIME = new Set([
   'image/jpeg',
   'image/png',
@@ -45,6 +54,8 @@ const PREUVE_MIME = new Set([
 
 @Injectable()
 export class AchatsService {
+  private readonly logger = new Logger(AchatsService.name);
+
   constructor(
     private prisma: PrismaService,
     private pawapay: PawapayService,
@@ -76,6 +87,22 @@ export class AchatsService {
     });
     if (achatExistant?.statut === AchatStatut.SUCCES) {
       throw new ConflictException('Vous possédez déjà ce livre');
+    }
+    // Un paiement Mobile Money jamais confirmé ne bloque pas indéfiniment le client.
+    if (
+      achatExistant &&
+      achatExistant.typePaiement === TypePaiement.INTERNE &&
+      achatExistant.statut === AchatStatut.EN_ATTENTE &&
+      Date.now() - achatExistant.createdAt.getTime() > MOBILE_MONEY_EXPIRATION_MS
+    ) {
+      await this.prisma.achat.update({
+        where: { id: achatExistant.id },
+        data: {
+          statut: AchatStatut.ECHEC,
+          motifRefus: 'Paiement Mobile Money non confirmé dans le délai',
+        },
+      });
+      return;
     }
     if (achatExistant) {
       throw new ConflictException(
@@ -112,13 +139,23 @@ export class AchatsService {
     });
 
     const amountStr = String(Math.round(montant));
-    const reponse = await this.pawapay.initierDepot({
-      depositId: achat.id,
-      amount: amountStr,
-      currency: devise,
-      phoneNumber: dto.numeroTelephone,
-      provider: operateur,
-    });
+    let reponse: Awaited<ReturnType<PawapayService['initierDepot']>>;
+    try {
+      reponse = await this.pawapay.initierDepot({
+        depositId: achat.id,
+        amount: amountStr,
+        currency: devise,
+        phoneNumber: dto.numeroTelephone,
+        provider: operateur,
+      });
+    } catch (err) {
+      // Sans cela, l'achat resterait « en attente » et bloquerait tout nouvel essai.
+      await this.prisma.achat.update({
+        where: { id: achat.id },
+        data: { statut: AchatStatut.ECHEC, deletedAt: new Date() },
+      });
+      throw err;
+    }
 
     if (reponse.status === 'REJECTED') {
       await this.prisma.achat.update({
@@ -310,7 +347,65 @@ export class AchatsService {
     };
   }
 
-  async traiterCallback(callback: PawapayDepositCallback) {
+  /**
+   * Notification Pawapay reçue sur le webhook public.
+   * Le corps de la requête n'est JAMAIS cru : n'importe qui peut appeler cette URL.
+   * On relit le statut réel chez Pawapay (recommandation officielle) et on vérifie
+   * montant et devise avant de débloquer le livre.
+   */
+  async traiterNotificationPawapay(depositId: string) {
+    if (this.pawapay.isSimulate()) {
+      return { traite: false, raison: 'webhook_ignore_en_simulation' };
+    }
+    if (!depositId || !UUID_RE.test(depositId)) {
+      return { traite: false, raison: 'depositId_invalide' };
+    }
+    const achat = await this.prisma.achat.findFirst({
+      where: { id: depositId, ...actif },
+    });
+    if (!achat) return { traite: false, raison: 'achat_introuvable' };
+    if (achat.typePaiement !== TypePaiement.INTERNE) {
+      return { traite: false, raison: 'achat_non_interne' };
+    }
+    if (achat.statut === AchatStatut.SUCCES) {
+      return { traite: true, raison: 'deja_succes' };
+    }
+
+    const distant = await this.pawapay.verifierStatut(achat.id);
+    return this.appliquerStatutVerifie(achat, distant);
+  }
+
+  /** Applique un statut lu chez Pawapay après contrôle du montant et de la devise. */
+  private async appliquerStatutVerifie(
+    achat: { id: string; montant: Prisma.Decimal; devise: string },
+    distant: PawapayDepositStatut,
+  ) {
+    if (distant.status === 'COMPLETED') {
+      const montantOk =
+        distant.amount === undefined ||
+        Math.round(Number(distant.amount)) === Math.round(Number(achat.montant));
+      const deviseOk =
+        distant.currency === undefined ||
+        distant.currency.toUpperCase() === achat.devise.toUpperCase();
+      if (!montantOk || !deviseOk) {
+        this.logger.error(
+          `Achat ${achat.id} : montant/devise Pawapay incohérents (${distant.amount} ${distant.currency} ≠ ${String(achat.montant)} ${achat.devise}) — non validé`,
+        );
+        return { traite: false, raison: 'montant_ou_devise_incoherent' };
+      }
+    }
+    return this.traiterCallback({
+      depositId: achat.id,
+      status: distant.status,
+      providerTransactionId: distant.providerTransactionId,
+    });
+  }
+
+  /**
+   * Applique un statut DÉJÀ VÉRIFIÉ (lu chez Pawapay ou simulation interne).
+   * Ne jamais l'appeler avec des données venant directement d'une requête HTTP.
+   */
+  private async traiterCallback(callback: PawapayDepositCallback) {
     const achat = await this.prisma.achat.findFirst({
       where: { id: callback.depositId, ...actif },
     });
@@ -386,12 +481,8 @@ export class AchatsService {
       try {
         const distant = await this.pawapay.verifierStatut(achat.id);
         if (distant.status === 'COMPLETED' || distant.status === 'FAILED') {
-          await this.traiterCallback({
-            depositId: achat.id,
-            status: distant.status,
-            providerTransactionId: distant.providerTransactionId,
-          });
-          return this.statut(achatId, utilisateurId);
+          const res = await this.appliquerStatutVerifie(achat, distant);
+          if (res.traite) return this.statut(achatId, utilisateurId);
         }
       } catch {
         /* polling optionnel */
@@ -414,8 +505,16 @@ export class AchatsService {
             montantDeclare: Number(achat.soumissionPaiement.montantDeclare),
             deviseDeclare: achat.soumissionPaiement.deviseDeclare,
             datePaiement: achat.soumissionPaiement.datePaiement,
-            preuveUrl1: achat.soumissionPaiement.preuveUrl1,
-            preuveUrl2: achat.soumissionPaiement.preuveUrl2,
+            preuveUrl1: this.cloudinary.urlPreuve(
+              achat.soumissionPaiement.preuveUrl1,
+              achat.soumissionPaiement.preuvePublicId1,
+            ),
+            preuveUrl2: achat.soumissionPaiement.preuveUrl2
+              ? this.cloudinary.urlPreuve(
+                  achat.soumissionPaiement.preuveUrl2,
+                  achat.soumissionPaiement.preuvePublicId2,
+                )
+              : null,
             telephoneIndicatif: achat.soumissionPaiement.telephoneIndicatif,
             telephoneNumero: achat.soumissionPaiement.telephoneNumero,
             createdAt: achat.soumissionPaiement.createdAt,
@@ -636,6 +735,16 @@ export class AchatsService {
         ? {
             ...achat.soumissionPaiement,
             montantDeclare: Number(achat.soumissionPaiement.montantDeclare),
+            preuveUrl1: this.cloudinary.urlPreuve(
+              achat.soumissionPaiement.preuveUrl1,
+              achat.soumissionPaiement.preuvePublicId1,
+            ),
+            preuveUrl2: achat.soumissionPaiement.preuveUrl2
+              ? this.cloudinary.urlPreuve(
+                  achat.soumissionPaiement.preuveUrl2,
+                  achat.soumissionPaiement.preuvePublicId2,
+                )
+              : null,
           }
         : null,
       revalidation,

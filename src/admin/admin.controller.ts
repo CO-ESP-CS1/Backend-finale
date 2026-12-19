@@ -27,6 +27,13 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 
+/** PDF du livre : 150 Mo max par fichier. */
+const LIMITES_UPLOAD_LIVRE = {
+  fileSize: 150 * 1024 * 1024,
+  files: 2,
+  fields: 30,
+};
+
 @Controller('admin')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(Role.ADMIN)
@@ -94,10 +101,13 @@ export class AdminController {
 
   @Post('livres')
   @UseInterceptors(
-    FileFieldsInterceptor([
-      { name: 'fichier', maxCount: 1 },
-      { name: 'couverture', maxCount: 1 },
-    ]),
+    FileFieldsInterceptor(
+      [
+        { name: 'fichier', maxCount: 1 },
+        { name: 'couverture', maxCount: 1 },
+      ],
+      { limits: LIMITES_UPLOAD_LIVRE },
+    ),
   )
   creerLivre(
     @Body() dto: CreerLivreDto,
@@ -116,10 +126,13 @@ export class AdminController {
 
   @Patch('livres/:id')
   @UseInterceptors(
-    FileFieldsInterceptor([
-      { name: 'fichier', maxCount: 1 },
-      { name: 'couverture', maxCount: 1 },
-    ]),
+    FileFieldsInterceptor(
+      [
+        { name: 'fichier', maxCount: 1 },
+        { name: 'couverture', maxCount: 1 },
+      ],
+      { limits: LIMITES_UPLOAD_LIVRE },
+    ),
   )
   modifierLivre(
     @Param('id', ParseUUIDPipe) id: string,

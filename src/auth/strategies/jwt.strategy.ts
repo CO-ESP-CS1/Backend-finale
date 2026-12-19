@@ -4,7 +4,7 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { actif } from '../../common/soft-delete';
-import { JwtPayload } from '../auth.types';
+import { empreinteMotDePasse, JwtPayload } from '../auth.types';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -24,6 +24,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       where: { id: payload.sub, ...actif },
     });
     if (!user) throw new UnauthorizedException('Session invalide');
+    // Session ouverte avant un changement de mot de passe (ou ancien jeton sans empreinte).
+    if (payload.pwv !== empreinteMotDePasse(user.motDePasseHash)) {
+      throw new UnauthorizedException('Session expirée — reconnectez-vous');
+    }
     return {
       sub: user.id,
       email: user.email,

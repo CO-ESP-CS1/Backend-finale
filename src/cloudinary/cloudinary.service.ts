@@ -102,6 +102,8 @@ export class CloudinaryService implements OnModuleInit {
           resource_type: isPdf ? 'raw' : 'image',
           folder: 'bibliothec/preuves-paiement',
           public_id: sanitizePublicId(filename),
+          // Données bancaires du client : jamais en accès public.
+          type: 'authenticated',
         },
         (err, result) => {
           if (err || !result) return reject(err ?? new Error('Upload échoué'));
@@ -112,6 +114,26 @@ export class CloudinaryService implements OnModuleInit {
         },
       );
       stream.end(buffer);
+    });
+  }
+
+  /**
+   * URL d’affichage d’une preuve de paiement, à ne renvoyer qu’à l’admin ou au client concerné.
+   * Les preuves privées (type authenticated) reçoivent une URL signée ; les anciennes
+   * preuves publiques sont renvoyées telles quelles.
+   */
+  urlPreuve(urlStockee: string, publicId: string | null): string {
+    if (!publicId || !/\/authenticated\//.test(urlStockee)) return urlStockee;
+    const isRaw = /\/raw\/authenticated\//.test(urlStockee);
+    const ext = isRaw
+      ? undefined
+      : /\.([a-z0-9]+)(?:\?|$)/i.exec(urlStockee)?.[1];
+    return cloudinary.url(publicId, {
+      resource_type: isRaw ? 'raw' : 'image',
+      type: 'authenticated',
+      sign_url: true,
+      secure: true,
+      ...(ext ? { format: ext } : {}),
     });
   }
 

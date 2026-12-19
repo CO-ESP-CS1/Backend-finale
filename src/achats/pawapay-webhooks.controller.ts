@@ -20,22 +20,14 @@ export class PawapayWebhooksController {
 
   @Post('deposits')
   @HttpCode(HttpStatus.OK)
-  async deposit(
-    @Body()
-    body: {
-      depositId: string;
-      status: string;
-      providerTransactionId?: string;
-    },
-  ) {
+  async deposit(@Body() body: { depositId?: unknown; status?: unknown }) {
+    const depositId =
+      typeof body?.depositId === 'string' ? body.depositId : '';
     this.logger.log(
-      `Callback dépôt ${body.depositId} → ${body.status}`,
+      `Callback dépôt ${depositId} (statut annoncé : ${String(body?.status)}) — vérification auprès de Pawapay`,
     );
-    return this.achats.traiterCallback({
-      depositId: body.depositId,
-      status: body.status as 'COMPLETED' | 'FAILED',
-      providerTransactionId: body.providerTransactionId,
-    });
+    // Le statut annoncé dans le corps est ignoré : seul Pawapay fait foi.
+    return this.achats.traiterNotificationPawapay(depositId);
   }
 
   /** Non utilisé par Bibliothec ; requis par le dashboard Pawapay. */

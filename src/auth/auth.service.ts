@@ -12,7 +12,7 @@ import * as bcrypt from 'bcrypt';
 import { Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { actif } from '../common/soft-delete';
-import { JwtPayload } from './auth.types';
+import { empreinteMotDePasse, JwtPayload } from './auth.types';
 import { InscriptionDto } from './dto/inscription.dto';
 import { ConnexionDto } from './dto/connexion.dto';
 import { ChangerMotDePasseDto } from './dto/changer-mot-de-passe.dto';
@@ -26,6 +26,11 @@ import {
 } from './login-lockout.constants';
 
 const BCRYPT_ROUNDS = 10;
+/** Hash bcrypt d’un mot de passe aléatoire jamais utilisé (anti-énumération par le temps de réponse). */
+const HASH_FACTICE = bcrypt.hashSync(
+  `factice-${Date.now()}-${Math.random()}`,
+  BCRYPT_ROUNDS,
+);
 
 @Injectable()
 export class AuthService {
@@ -62,6 +67,8 @@ export class AuthService {
       where: { email: dto.email.toLowerCase(), ...actif },
     });
     if (!user) {
+      // Calcul bcrypt factice : même temps de réponse qu’un compte existant.
+      await bcrypt.compare(dto.motDePasse, HASH_FACTICE);
       throw new UnauthorizedException('E-mail ou mot de passe incorrect');
     }
 
@@ -97,10 +104,8 @@ export class AuthService {
           HttpStatus.TOO_MANY_REQUESTS,
         );
       }
-      throw new UnauthorizedException({
-        message: 'E-mail ou mot de passe incorrect',
-        remainingAttempts: echec.remainingAttempts,
-      });
+      // Même réponse que pour un e-mail inconnu : ne révèle pas si le compte existe.
+      throw new UnauthorizedException('E-mail ou mot de passe incorrect');
     }
 
     await this.prisma.utilisateur.update({
@@ -168,11 +173,13 @@ export class AuthService {
     }
 
     const hash = await bcrypt.hash(dto.nouveauMotDePasse, BCRYPT_ROUNDS);
-    await this.prisma.utilisateur.update({
+    const misAJour = await this.prisma.utilisateur.update({
       where: { id: userId },
       data: { motDePasseHash: hash },
     });
-    return { message: 'Mot de passe mis à jour' };
+    // Les autres sessions (autres appareils, jeton volé) deviennent invalides ;
+    // on renvoie un nouveau jeton pour garder la session courante ouverte.
+    return { message: 'Mot de passe mis à jour', ...this.emitToken(misAJour) };
   }
 
   async supprimerCompte(userId: string, dto: SupprimerCompteDto) {
@@ -268,11 +275,13 @@ export class AuthService {
     role: Role;
     nom: string;
     prenom: string;
+    motDePasseHash: string;
   }) {
     const payload: JwtPayload = {
       sub: user.id,
       email: user.email,
       role: user.role,
+      pwv: empreinteMotDePasse(user.motDePasseHash),
     };
     const accessToken = this.jwt.sign(payload);
     return {

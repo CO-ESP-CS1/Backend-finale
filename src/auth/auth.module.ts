@@ -17,8 +17,8 @@ import { NotificationsModule } from '../notifications/notifications.module';
       useFactory: (config: ConfigService) => ({
         secret: config.getOrThrow<string>('JWT_SECRET'),
         signOptions: {
-          // 6 mois ≈ 180 jours (en secondes si besoin d’un nombre)
-          expiresIn: 15552000,
+          // Durée de session (format "30d", "12h"…). 30 jours par défaut.
+          expiresIn: config.get<string>('JWT_EXPIRES_IN', '30d') as `${number}d`,
         },
       }),
     }),
