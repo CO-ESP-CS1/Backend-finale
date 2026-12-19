@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Injectable,
   Logger,
   ServiceUnavailableException,
@@ -61,8 +60,9 @@ export class PawapayService {
 
   private ensureToken(): void {
     if (this.isSandbox() && !this.config.get<string>('PAWAPAY_API_TOKEN')) {
-      throw new BadRequestException(
-        'PAWAPAY_API_TOKEN manquant — générez-le dans le dashboard Pawapay après avoir enregistré les callback URLs',
+      this.logger.error('PAWAPAY_API_TOKEN manquant dans la configuration');
+      throw new ServiceUnavailableException(
+        'Service de paiement Mobile Money momentanément indisponible. Réessayez plus tard.',
       );
     }
   }

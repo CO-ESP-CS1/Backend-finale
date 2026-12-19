@@ -25,7 +25,7 @@ export class InitierAchatDto {
   @IsString()
   @MaxLength(50)
   @IsIn(OPERATEURS_PAWAPAY_CODES, {
-    message: `operateur doit être : ${OPERATEURS_PAWAPAY_CODES.join(' ou ')}`,
+    message: 'Opérateur Mobile Money non pris en charge',
   })
   operateur?: string;
 }

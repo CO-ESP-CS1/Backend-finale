@@ -1,6 +1,7 @@
 import {
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -13,6 +14,8 @@ import { CloudinaryService } from '../cloudinary/cloudinary.service';
 
 @Injectable()
 export class LectureService {
+  private readonly logger = new Logger(LectureService.name);
+
   constructor(
     private prisma: PrismaService,
     private cloudinary: CloudinaryService,
@@ -55,7 +58,7 @@ export class LectureService {
       expiresAt,
       urlAcces: `/api/lecture/acces/${token}`,
       message:
-        'Ouvrez urlAcces avec votre token JWT ou via le front — le fichier n’est pas téléchargeable directement.',
+        'Lien de lecture prêt.',
     };
   }
 
@@ -70,7 +73,7 @@ export class LectureService {
 
     if (!lien.livre.fichierPublicId) {
       throw new NotFoundException(
-        'Fichier non configuré pour la lecture sécurisée',
+        'Ce livre n’est pas encore disponible à la lecture. Contactez-nous.',
       );
     }
 
@@ -89,7 +92,7 @@ export class LectureService {
     const publicId = lien.livre.fichierPublicId;
     if (!publicId) {
       throw new NotFoundException(
-        'Fichier non configuré pour la lecture sécurisée',
+        'Ce livre n’est pas encore disponible à la lecture. Contactez-nous.',
       );
     }
 
@@ -104,9 +107,12 @@ export class LectureService {
         titre: lien.livre.titre,
         format: lien.livre.format,
       };
-    } catch {
+    } catch (err) {
+      this.logger.error(
+        `Fichier du livre ${lien.livreId} illisible sur Cloudinary : ${err instanceof Error ? err.message : 'erreur inconnue'}`,
+      );
       throw new NotFoundException(
-        'Impossible de récupérer le fichier sur Cloudinary — vérifiez la configuration ou republiez le livre',
+        'Le livre ne peut pas être chargé pour le moment. Réessayez plus tard.',
       );
     }
   }
@@ -122,7 +128,7 @@ export class LectureService {
 
     if (!lien) throw new NotFoundException('Lien de lecture invalide');
     if (lien.expiresAt < new Date()) {
-      throw new ForbiddenException('Lien de lecture expiré — régénérez-en un');
+      throw new ForbiddenException('Lien de lecture expiré. Rouvrez le livre depuis Ma bibliothèque.');
     }
     if (utilisateurId && lien.utilisateurId !== utilisateurId) {
       throw new ForbiddenException('Ce lien ne vous appartient pas');

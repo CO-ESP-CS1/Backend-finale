@@ -28,7 +28,7 @@ export class SoumettrePreuveDto {
 
   @IsString()
   @IsIn(DEVISES_CODES, {
-    message: `deviseDeclare doit être l'une des devises supportées`,
+    message: 'Devise non prise en charge',
   })
   deviseDeclare: string;
 

@@ -1,3 +1,4 @@
+import { ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 /** Valeurs de démonstration si le .env n’est pas encore configuré. */
@@ -28,6 +29,23 @@ export function coordonneesBancairesFromEnv(config: ConfigService) {
   };
 
   const useDemo = !fromEnv.beneficiaire || !fromEnv.iban;
+
+  // En production, ne JAMAIS afficher l'IBAN fictif : un client pourrait y virer de l'argent.
+  const production =
+    process.env.NODE_ENV === 'production' ||
+    config.get<string>('PAWAPAY_MODE') === 'live';
+  if (production) {
+    if (useDemo) {
+      throw new ServiceUnavailableException(
+        'Le virement international est momentanément indisponible. Contactez-nous.',
+      );
+    }
+    return {
+      ...fromEnv,
+      instructions: fromEnv.instructions || COORDONNEES_DEMO.instructions,
+      modeDemo: false,
+    };
+  }
 
   return {
     beneficiaire: fromEnv.beneficiaire || COORDONNEES_DEMO.beneficiaire,

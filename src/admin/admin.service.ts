@@ -159,10 +159,8 @@ export class AdminService {
         err instanceof Error ? err.stack : undefined,
       );
       if (err instanceof BadRequestException) throw err;
-      const detail =
-        err instanceof Error ? err.message : 'Erreur inconnue';
       throw new BadRequestException(
-        `Publication impossible : ${detail}. Vérifiez Cloudinary (variables Render) et le format des fichiers.`,
+        'Publication impossible. Vérifiez le format et la taille des fichiers, puis réessayez.',
       );
     }
   }
@@ -255,10 +253,8 @@ export class AdminService {
         err instanceof Error ? err.stack : undefined,
       );
       if (err instanceof BadRequestException) throw err;
-      const detail =
-        err instanceof Error ? err.message : 'Erreur inconnue';
       throw new BadRequestException(
-        `Modification impossible : ${detail}. Vérifiez le format des fichiers.`,
+        'Modification impossible. Vérifiez le format et la taille des fichiers, puis réessayez.',
       );
     }
   }
@@ -268,7 +264,7 @@ export class AdminService {
       where: { id },
       data: { deletedAt: new Date(), statut: LivreStatut.ARCHIVE },
     });
-    return { message: 'Livre archivé (soft delete)' };
+    return { message: 'Livre archivé' };
   }
 
   async desarchiverLivre(id: string) {

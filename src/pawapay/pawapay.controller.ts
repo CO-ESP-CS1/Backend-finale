@@ -22,7 +22,11 @@ export class PawapayController {
         PAWAPAY_PROVIDER_DEFAUT,
       ),
       operateurs: PAWAPAY_OPERATEURS,
-      numerosTestSandbox: PAWAPAY_MSISDN_TEST,
+      // Numéros factices : jamais exposés en production.
+      ...(process.env.NODE_ENV !== 'production' &&
+        this.config.get('PAWAPAY_MODE') !== 'live' && {
+          numerosTestSandbox: PAWAPAY_MSISDN_TEST,
+        }),
     };
   }
 }

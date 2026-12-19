@@ -162,8 +162,11 @@ export class AchatsService {
         where: { id: achat.id },
         data: { statut: AchatStatut.ECHEC, deletedAt: new Date() },
       });
+      this.logger.warn(
+        `Dépôt ${achat.id} refusé par Pawapay : ${reponse.failureReason?.failureCode ?? '?'} — ${reponse.failureReason?.failureMessage ?? ''}`,
+      );
       throw new BadRequestException(
-        reponse.failureReason?.failureMessage ?? 'Paiement refusé par Pawapay',
+        'Le paiement Mobile Money a été refusé. Vérifiez le numéro et l’opérateur, puis réessayez.',
       );
     }
 
@@ -175,7 +178,7 @@ export class AchatsService {
       pawapay: reponse,
       message: this.pawapay.isSimulate()
         ? 'Mode simulation : POST /achats/:id/confirmer-simulation'
-        : 'Paiement initié (sandbox). Le statut final arrive via callback Pawapay sur /api/webhooks/pawapay/deposits',
+        : 'Paiement initié. Validez-le sur votre téléphone.',
     };
   }
 
@@ -443,7 +446,7 @@ export class AchatsService {
   async confirmerSimulation(achatId: string, utilisateurId: string) {
     if (!this.pawapay.isSimulate()) {
       throw new BadRequestException(
-        'Disponible uniquement en PAWAPAY_MODE=simulate',
+        'Action indisponible',
       );
     }
     const achat = await this.prisma.achat.findFirst({
